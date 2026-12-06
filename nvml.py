@@ -20,11 +20,21 @@
 import ctypes as c
 
 
+C_INT_BITS = c.sizeof(c.c_int) * 8
+C_INT_MIN = -(2 ** (C_INT_BITS - 1))
+C_INT_MAX = 2 ** (C_INT_BITS - 1) - 1
+
+C_UINT_BITS = c.sizeof(c.c_uint) * 8
+C_UINT_MAX = 2 ** C_UINT_BITS - 1
+
+
 class NVML:
 
     def __init__(self, index=0):
+        self._validate_index(index)
+
         self.lib = c.CDLL("libnvidia-ml.so.1")
-        self.lib.nvmlErrorString.restype = c.c_char_p
+        self._configure_functions()
 
         self.check(self.lib.nvmlInit_v2())
 
@@ -41,10 +51,108 @@ class NVML:
             self.close()
             raise
 
+    def _bind(self, name, argtypes, restype=c.c_int):
+        try:
+            function = getattr(self.lib, name)
+        except AttributeError as error:
+            raise RuntimeError(
+                f"Required NVML function is unavailable: {name}"
+            ) from error
+
+        function.argtypes = argtypes
+        function.restype = restype
+
+    def _configure_functions(self):
+        device = c.c_void_p
+        int_ptr = c.POINTER(c.c_int)
+
+        self._bind("nvmlInit_v2", [])
+        self._bind("nvmlShutdown", [])
+
+        self._bind(
+            "nvmlErrorString",
+            [c.c_int],
+            c.c_char_p
+        )
+
+        self._bind(
+            "nvmlDeviceGetHandleByIndex_v2",
+            [c.c_uint, c.POINTER(device)]
+        )
+
+        self._bind(
+            "nvmlDeviceGetName",
+            [device, c.POINTER(c.c_char), c.c_uint]
+        )
+
+        self._bind(
+            "nvmlDeviceGetGpcClkVfOffset",
+            [device, int_ptr]
+        )
+
+        self._bind(
+            "nvmlDeviceGetMemClkVfOffset",
+            [device, int_ptr]
+        )
+
+        self._bind(
+            "nvmlDeviceGetGpcClkMinMaxVfOffset",
+            [device, int_ptr, int_ptr]
+        )
+
+        self._bind(
+            "nvmlDeviceGetMemClkMinMaxVfOffset",
+            [device, int_ptr, int_ptr]
+        )
+
+        self._bind(
+            "nvmlDeviceSetGpcClkVfOffset",
+            [device, c.c_int]
+        )
+
+        self._bind(
+            "nvmlDeviceSetMemClkVfOffset",
+            [device, c.c_int]
+        )
+
+    @staticmethod
+    def _validate_index(index):
+        if type(index) is not int:
+            raise ValueError(
+                "GPU index must be an integer."
+            )
+
+        if not 0 <= index <= C_UINT_MAX:
+            raise ValueError(
+                f"GPU index must be between "
+                f"0 and {C_UINT_MAX}."
+            )
+
+    @staticmethod
+    def _validate_offset(value):
+        if type(value) is not int:
+            raise ValueError(
+                "Clock offset must be an integer."
+            )
+
+        if not C_INT_MIN <= value <= C_INT_MAX:
+            raise ValueError(
+                f"Clock offset exceeds the C integer range "
+                f"({C_INT_MIN} to {C_INT_MAX})."
+            )
+
     def check(self, result):
         if result != 0:
             message = self.lib.nvmlErrorString(result)
-            raise RuntimeError(message.decode())
+
+            if message is None:
+                raise RuntimeError(
+                    f"Unknown NVML error: {result}"
+                )
+
+            raise RuntimeError(
+                message.decode(errors="replace")
+            )
 
     def close(self):
         self.check(self.lib.nvmlShutdown())
@@ -60,7 +168,7 @@ class NVML:
             )
         )
 
-        return name.value.decode()
+        return name.value.decode(errors="replace")
 
     def get_core_offset(self):
         offset = c.c_int()
@@ -115,6 +223,8 @@ class NVML:
         return minimum.value, maximum.value
 
     def set_core_offset(self, value):
+        self._validate_offset(value)
+
         minimum, maximum = self.get_core_limits()
 
         if not minimum <= value <= maximum:
@@ -133,6 +243,8 @@ class NVML:
         return self.get_core_offset()
 
     def set_memory_offset(self, value):
+        self._validate_offset(value)
+
         minimum, maximum = self.get_memory_limits()
 
         if not minimum <= value <= maximum:
