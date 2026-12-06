@@ -23,6 +23,7 @@ import argparse
 import sys
 
 from nvml import NVML
+from validation import validate_offset
 
 
 def main():
@@ -52,7 +53,7 @@ def main():
 
     core.add_argument(
         "value",
-        type=int,
+        type=validate_offset,
         help="GPU core clock offset in MHz"
     )
 
@@ -63,7 +64,7 @@ def main():
 
     memory.add_argument(
         "value",
-        type=int,
+        type=validate_offset,
         help="Memory clock offset in MHz"
     )
 
