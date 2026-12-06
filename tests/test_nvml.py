@@ -93,6 +93,7 @@ class TestNVMLHardwareLimits(unittest.TestCase):
     def setUp(self):
         self.nvml = NVML.__new__(NVML)
 
+        self.nvml._initialized = True
         self.nvml.lib = Mock()
         self.nvml.gpu = Mock()
 

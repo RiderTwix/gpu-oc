@@ -13,8 +13,8 @@
 # (at your option) any later version.
 #
 # This program is distributed in the hope that it will
-# be useful, but WITHOUT ANY WARRANTY; without even the
-# implied warranty of MERCHANTABILITY or FITNESS FOR
+# be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR
 # A PARTICULAR PURPOSE.
 #
 # See the GNU General Public License for more details.
@@ -22,7 +22,7 @@
 import argparse
 import sys
 
-from nvml import NVML
+from nvml import NVML, NVMLError
 from validation import validate_offset
 
 
@@ -76,9 +76,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        nvml = NVML()
-
-        try:
+        with NVML() as nvml:
             print("Graphics card:", nvml.get_name())
             print()
 
@@ -107,10 +105,18 @@ def main():
                 print(f"GPU core offset: {core:+d} MHz")
                 print(f"Memory offset:   {memory:+d} MHz")
 
-        finally:
-            nvml.close()
+    except NVMLError as error:
+        if error.code is None:
+            print(f"NVML error: {error}", file=sys.stderr)
+        else:
+            print(
+                f"NVML error ({error.code}): {error}",
+                file=sys.stderr
+            )
 
-    except (RuntimeError, ValueError, OSError) as error:
+        return 1
+
+    except (ValueError, OSError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

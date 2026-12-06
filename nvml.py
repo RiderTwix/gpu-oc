@@ -11,14 +11,17 @@
 # (at your option) any later version.
 #
 # This program is distributed in the hope that it will
-# be useful, but WITHOUT ANY WARRANTY; without even the
-# implied warranty of MERCHANTABILITY or FITNESS FOR
+# be useful, but WITHOUT ANY WARRANTY; without even
+# the implied warranty of MERCHANTABILITY or FITNESS FOR
 # A PARTICULAR PURPOSE.
 #
 # See the GNU General Public License for more details.
 
 import ctypes as c
+import logging
 
+
+logger = logging.getLogger(__name__)
 
 C_INT_BITS = c.sizeof(c.c_int) * 8
 C_INT_MIN = -(2 ** (C_INT_BITS - 1))
@@ -28,15 +31,32 @@ C_UINT_BITS = c.sizeof(c.c_uint) * 8
 C_UINT_MAX = 2 ** C_UINT_BITS - 1
 
 
+class NVMLError(RuntimeError):
+
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
 class NVML:
 
     def __init__(self, index=0):
+        self._initialized = False
+        self.gpu = None
+
         self._validate_index(index)
 
-        self.lib = c.CDLL("libnvidia-ml.so.1")
+        try:
+            self.lib = c.CDLL("libnvidia-ml.so.1")
+        except OSError as error:
+            raise NVMLError(
+                f"Unable to load NVIDIA NVML library: {error}"
+            ) from error
+
         self._configure_functions()
 
         self.check(self.lib.nvmlInit_v2())
+        self._initialized = True
 
         try:
             self.gpu = c.c_void_p()
@@ -47,15 +67,43 @@ class NVML:
                     c.byref(self.gpu)
                 )
             )
-        except Exception:
-            self.close()
+
+        except BaseException:
+            self._cleanup_after_error()
             raise
+
+    def __enter__(self):
+        self._ensure_initialized()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None:
+            self.close()
+        else:
+            self._cleanup_after_error()
+
+        return False
+
+    def _cleanup_after_error(self):
+        try:
+            self.close()
+        except Exception as error:
+            logger.error(
+                "NVML cleanup failed: %s",
+                error
+            )
+
+    def _ensure_initialized(self):
+        if not self._initialized:
+            raise NVMLError(
+                "NVML session is not initialized or already closed."
+            )
 
     def _bind(self, name, argtypes, restype=c.c_int):
         try:
             function = getattr(self.lib, name)
         except AttributeError as error:
-            raise RuntimeError(
+            raise NVMLError(
                 f"Required NVML function is unavailable: {name}"
             ) from error
 
@@ -146,18 +194,28 @@ class NVML:
             message = self.lib.nvmlErrorString(result)
 
             if message is None:
-                raise RuntimeError(
-                    f"Unknown NVML error: {result}"
+                raise NVMLError(
+                    f"Unknown NVML error: {result}",
+                    code=result
                 )
 
-            raise RuntimeError(
-                message.decode(errors="replace")
+            raise NVMLError(
+                message.decode(errors="replace"),
+                code=result
             )
 
     def close(self):
+        if not self._initialized:
+            return
+
         self.check(self.lib.nvmlShutdown())
 
+        self._initialized = False
+        self.gpu = None
+
     def get_name(self):
+        self._ensure_initialized()
+
         name = c.create_string_buffer(96)
 
         self.check(
@@ -171,6 +229,8 @@ class NVML:
         return name.value.decode(errors="replace")
 
     def get_core_offset(self):
+        self._ensure_initialized()
+
         offset = c.c_int()
 
         self.check(
@@ -183,6 +243,8 @@ class NVML:
         return offset.value
 
     def get_memory_offset(self):
+        self._ensure_initialized()
+
         offset = c.c_int()
 
         self.check(
@@ -195,6 +257,8 @@ class NVML:
         return offset.value
 
     def get_core_limits(self):
+        self._ensure_initialized()
+
         minimum = c.c_int()
         maximum = c.c_int()
 
@@ -209,6 +273,8 @@ class NVML:
         return minimum.value, maximum.value
 
     def get_memory_limits(self):
+        self._ensure_initialized()
+
         minimum = c.c_int()
         maximum = c.c_int()
 
@@ -223,6 +289,7 @@ class NVML:
         return minimum.value, maximum.value
 
     def set_core_offset(self, value):
+        self._ensure_initialized()
         self._validate_offset(value)
 
         minimum, maximum = self.get_core_limits()
@@ -243,6 +310,7 @@ class NVML:
         return self.get_core_offset()
 
     def set_memory_offset(self, value):
+        self._ensure_initialized()
         self._validate_offset(value)
 
         minimum, maximum = self.get_memory_limits()
@@ -263,6 +331,8 @@ class NVML:
         return self.get_memory_offset()
 
     def reset_offsets(self):
+        self._ensure_initialized()
+
         core = self.set_core_offset(0)
         memory = self.set_memory_offset(0)
 
