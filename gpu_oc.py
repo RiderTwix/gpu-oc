@@ -1,127 +1,72 @@
-
 #!/usr/bin/env python3
-
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 jo3
-#
-# gpu-oc - NVIDIA GPU Overclocking Tool
-#
-# This program is free software: you can redistribute it
-# and/or modify it under the terms of the GNU General
-# Public License as published by the Free Software
-# Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will
-# be useful, but WITHOUT ANY WARRANTY; without even
-# the implied warranty of MERCHANTABILITY or FITNESS FOR
-# A PARTICULAR PURPOSE.
-#
-# See the GNU General Public License for more details.
-
 import argparse
+import logging
 import sys
-
 from nvml import NVML, NVMLError
 from validation import validate_offset
+from log_config import configure_logging
+
+logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="NVIDIA GPU Overclocking Tool"
-    )
-
-    commands = parser.add_subparsers(
-        dest="command",
-        required=True
-    )
-
-    commands.add_parser(
-        "status",
-        help="Show current clock offsets"
-    )
-
-    commands.add_parser(
-        "limits",
-        help="Show supported offset ranges"
-    )
-
-    core = commands.add_parser(
-        "core",
-        help="Set GPU core clock offset"
-    )
-
-    core.add_argument(
-        "value",
-        type=validate_offset,
-        help="GPU core clock offset in MHz"
-    )
-
-    memory = commands.add_parser(
-        "memory",
-        help="Set memory clock offset"
-    )
-
-    memory.add_argument(
-        "value",
-        type=validate_offset,
-        help="Memory clock offset in MHz"
-    )
-
-    commands.add_parser(
-        "reset",
-        help="Reset both clock offsets"
-    )
-
+    parser = argparse.ArgumentParser(description='NVIDIA GPU Overclocking Tool')
+    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default='INFO')
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('status', help='Show current clock offsets')
+    commands.add_parser('limits', help='Show supported offset ranges')
+    core = commands.add_parser('core', help='Set GPU core clock offset')
+    core.add_argument('value', type=validate_offset, help='GPU core clock offset in MHz')
+    memory = commands.add_parser('memory', help='Set memory clock offset')
+    memory.add_argument('value', type=validate_offset, help='Memory clock offset in MHz')
+    commands.add_parser('reset', help='Reset both clock offsets')
     args = parser.parse_args()
-
+    configure_logging(level=args.log_level)
+    logger.info('Command: %s; requested offset: %s', args.command, getattr(args, 'value', None))
     try:
         with NVML() as nvml:
-            print("Graphics card:", nvml.get_name())
+            name = nvml.get_name()
+            print('Graphics card:', name)
             print()
-
-            if args.command == "status":
-                print(f"GPU core offset: {nvml.get_core_offset():+d} MHz")
-                print(f"Memory offset:   {nvml.get_memory_offset():+d} MHz")
-
-            elif args.command == "limits":
+            logger.info('Graphics card: %s', name)
+            if args.command == 'status':
+                core, memory = nvml.get_core_offset(), nvml.get_memory_offset()
+                print(f'GPU core offset: {core:+d} MHz')
+                print(f'Memory offset:   {memory:+d} MHz')
+                logger.info('Read offsets: core=%+d memory=%+d MHz', core, memory)
+            elif args.command == 'limits':
                 core_min, core_max = nvml.get_core_limits()
                 mem_min, mem_max = nvml.get_memory_limits()
-
-                print(f"GPU core: {core_min:+d} to {core_max:+d} MHz")
-                print(f"Memory:   {mem_min:+d} to {mem_max:+d} MHz")
-
-            elif args.command == "core":
+                print(f'GPU core: {core_min:+d} to {core_max:+d} MHz')
+                print(f'Memory:   {mem_min:+d} to {mem_max:+d} MHz')
+                logger.info('Limits: core=%d..%d memory=%d..%d MHz', core_min, core_max, mem_min, mem_max)
+            elif args.command == 'core':
                 offset = nvml.set_core_offset(args.value)
-                print(f"GPU core offset: {offset:+d} MHz")
-
-            elif args.command == "memory":
+                print(f'GPU core offset: {offset:+d} MHz')
+                logger.info('Core readback: %+d MHz', offset)
+            elif args.command == 'memory':
                 offset = nvml.set_memory_offset(args.value)
-                print(f"Memory offset: {offset:+d} MHz")
-
-            elif args.command == "reset":
+                print(f'Memory offset: {offset:+d} MHz')
+                logger.info('Memory readback: %+d MHz', offset)
+            elif args.command == 'reset':
                 core, memory = nvml.reset_offsets()
-
-                print(f"GPU core offset: {core:+d} MHz")
-                print(f"Memory offset:   {memory:+d} MHz")
-
+                print(f'GPU core offset: {core:+d} MHz')
+                print(f'Memory offset:   {memory:+d} MHz')
+                logger.info('Reset readback: core=%+d memory=%+d MHz', core, memory)
     except NVMLError as error:
-        if error.code is None:
-            print(f"NVML error: {error}", file=sys.stderr)
-        else:
-            print(
-                f"NVML error ({error.code}): {error}",
-                file=sys.stderr
-            )
-
+        message = f'NVML error: {error}' if error.code is None else f'NVML error ({error.code}): {error}'
+        logger.error('%s', message)
+        print(message, file=sys.stderr)
         return 1
-
     except (ValueError, OSError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        logger.error('Error: %s', error)
+        print(f'Error: {error}', file=sys.stderr)
         return 1
-
+    logger.info('Command completed successfully.')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())
