@@ -5,7 +5,7 @@ import argparse
 import logging
 import sys
 from nvml import NVML, NVMLError
-from validation import validate_offset
+from validation import validate_offset, validate_gpu
 from log_config import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,9 @@ logger = logging.getLogger(__name__)
 def main():
     parser = argparse.ArgumentParser(description='NVIDIA GPU Overclocking Tool')
     parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default='INFO')
+    parser.add_argument('--gpu', type=validate_gpu, default=None, help='NVIDIA GPU index or full UUID (default: 0)')
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('list', help='List NVIDIA GPUs')
     commands.add_parser('status', help='Show current clock offsets')
     commands.add_parser('limits', help='Show supported offset ranges')
     core = commands.add_parser('core', help='Set GPU core clock offset')
@@ -23,14 +25,31 @@ def main():
     memory.add_argument('value', type=validate_offset, help='Memory clock offset in MHz')
     commands.add_parser('reset', help='Reset both clock offsets')
     args = parser.parse_args()
+    if args.command == 'list' and args.gpu is not None:
+        parser.error('--gpu cannot be combined with list')
     configure_logging(level=args.log_level)
     logger.info('Command: %s; requested offset: %s', args.command, getattr(args, 'value', None))
     try:
-        with NVML() as nvml:
+        if args.command == 'list':
+            with NVML(enumerate_only=True) as nvml:
+                devices = nvml.list_devices()
+                if not devices:
+                    print('No NVIDIA GPUs found.')
+                else:
+                    print('Index  Graphics card  UUID')
+                    for index, name, uuid in devices:
+                        print(f'{index}  {name}  {uuid}')
+                        logger.info('GPU %d: %s (%s)', index, name, uuid)
+            logger.info('Command completed successfully.')
+            return 0
+        selection = {'uuid': args.gpu} if isinstance(args.gpu, str) else {'index': args.gpu or 0}
+        with NVML(**selection) as nvml:
             name = nvml.get_name()
+            uuid = nvml.get_uuid()
             print('Graphics card:', name)
+            print('GPU UUID:', uuid)
             print()
-            logger.info('Graphics card: %s', name)
+            logger.info('Graphics card: %s (%s)', name, uuid)
             if args.command == 'status':
                 core, memory = nvml.get_core_offset(), nvml.get_memory_offset()
                 print(f'GPU core offset: {core:+d} MHz')

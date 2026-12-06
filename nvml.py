@@ -1,4 +1,3 @@
-
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 jo3
 #
@@ -19,6 +18,7 @@
 
 import ctypes as c
 import logging
+import re
 
 
 logger = logging.getLogger(__name__)
@@ -40,11 +40,15 @@ class NVMLError(RuntimeError):
 
 class NVML:
 
-    def __init__(self, index=0):
+    def __init__(self, index=0, *, uuid=None, enumerate_only=False):
         self._initialized = False
         self.gpu = None
 
         self._validate_index(index)
+        if uuid is not None:
+            self._validate_uuid(uuid)
+            if index != 0 or enumerate_only:
+                raise ValueError("Conflicting GPU selection.")
 
         try:
             self.lib = c.CDLL("libnvidia-ml.so.1")
@@ -59,15 +63,14 @@ class NVML:
         self._initialized = True
 
         try:
-            self.gpu = c.c_void_p()
-
-            self.check(
-                self.lib.nvmlDeviceGetHandleByIndex_v2(
-                    c.c_uint(index),
-                    c.byref(self.gpu)
-                )
-            )
-
+            if not enumerate_only:
+                self.gpu = c.c_void_p()
+                if uuid is None:
+                    self.check(self.lib.nvmlDeviceGetHandleByIndex_v2(
+                        c.c_uint(index), c.byref(self.gpu)))
+                else:
+                    self.check(self.lib.nvmlDeviceGetHandleByUUID(
+                        uuid.encode("ascii"), c.byref(self.gpu)))
         except BaseException:
             self._cleanup_after_error()
             raise
@@ -113,6 +116,10 @@ class NVML:
     def _configure_functions(self):
         device = c.c_void_p
         int_ptr = c.POINTER(c.c_int)
+
+        self._bind("nvmlDeviceGetCount_v2", [c.POINTER(c.c_uint)])
+        self._bind("nvmlDeviceGetHandleByUUID", [c.c_char_p, c.POINTER(device)])
+        self._bind("nvmlDeviceGetUUID", [device, c.POINTER(c.c_char), c.c_uint])
 
         self._bind("nvmlInit_v2", [])
         self._bind("nvmlShutdown", [])
@@ -213,8 +220,43 @@ class NVML:
         self._initialized = False
         self.gpu = None
 
-    def get_name(self):
+    @staticmethod
+    def _validate_uuid(uuid):
+        if not isinstance(uuid, str) or not re.fullmatch(
+            r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid
+        ):
+            raise ValueError("Expected a complete NVIDIA GPU UUID.")
+
+    def _ensure_gpu(self):
         self._ensure_initialized()
+        if self.gpu is None:
+            raise NVMLError("No GPU selected.")
+
+    def _device_string(self, function, handle):
+        buffer = c.create_string_buffer(96)
+        self.check(function(handle, buffer, c.c_uint(len(buffer))))
+        return buffer.value.decode(errors="replace")
+
+    def get_uuid(self):
+        self._ensure_gpu()
+        return self._device_string(self.lib.nvmlDeviceGetUUID, self.gpu)
+
+    def list_devices(self):
+        self._ensure_initialized()
+        count = c.c_uint()
+        self.check(self.lib.nvmlDeviceGetCount_v2(c.byref(count)))
+        devices = []
+        for index in range(count.value):
+            handle = c.c_void_p()
+            self.check(self.lib.nvmlDeviceGetHandleByIndex_v2(
+                c.c_uint(index), c.byref(handle)))
+            name = self._device_string(self.lib.nvmlDeviceGetName, handle)
+            uuid = self._device_string(self.lib.nvmlDeviceGetUUID, handle)
+            devices.append((index, name, uuid))
+        return devices
+
+    def get_name(self):
+        self._ensure_gpu()
 
         name = c.create_string_buffer(96)
 
@@ -229,7 +271,7 @@ class NVML:
         return name.value.decode(errors="replace")
 
     def get_core_offset(self):
-        self._ensure_initialized()
+        self._ensure_gpu()
 
         offset = c.c_int()
 
@@ -243,7 +285,7 @@ class NVML:
         return offset.value
 
     def get_memory_offset(self):
-        self._ensure_initialized()
+        self._ensure_gpu()
 
         offset = c.c_int()
 
@@ -257,7 +299,7 @@ class NVML:
         return offset.value
 
     def get_core_limits(self):
-        self._ensure_initialized()
+        self._ensure_gpu()
 
         minimum = c.c_int()
         maximum = c.c_int()
@@ -273,7 +315,7 @@ class NVML:
         return minimum.value, maximum.value
 
     def get_memory_limits(self):
-        self._ensure_initialized()
+        self._ensure_gpu()
 
         minimum = c.c_int()
         maximum = c.c_int()
@@ -289,7 +331,7 @@ class NVML:
         return minimum.value, maximum.value
 
     def set_core_offset(self, value):
-        self._ensure_initialized()
+        self._ensure_gpu()
         self._validate_offset(value)
 
         minimum, maximum = self.get_core_limits()
@@ -310,7 +352,7 @@ class NVML:
         return self.get_core_offset()
 
     def set_memory_offset(self, value):
-        self._ensure_initialized()
+        self._ensure_gpu()
         self._validate_offset(value)
 
         minimum, maximum = self.get_memory_limits()
@@ -331,7 +373,7 @@ class NVML:
         return self.get_memory_offset()
 
     def reset_offsets(self):
-        self._ensure_initialized()
+        self._ensure_gpu()
 
         core = self.set_core_offset(0)
         memory = self.set_memory_offset(0)
