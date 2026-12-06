@@ -1,0 +1,19 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# Editor backup files
+*~
+*.swp
+
+# Local logs
+*.log
+*.csv
+
+# Environment variables
+.env
