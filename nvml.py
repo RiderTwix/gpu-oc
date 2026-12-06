@@ -1,3 +1,4 @@
+
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 jo3
 #
@@ -118,8 +119,8 @@ class NVML:
 
         if not minimum <= value <= maximum:
             raise ValueError(
-                f"GPU-Offset muss zwischen "
-                f"{minimum} und {maximum} MHz liegen."
+                f"GPU core offset must be between "
+                f"{minimum} and {maximum} MHz."
             )
 
         self.check(
@@ -136,8 +137,8 @@ class NVML:
 
         if not minimum <= value <= maximum:
             raise ValueError(
-                f"VRAM-Offset muss zwischen "
-                f"{minimum} und {maximum} MHz liegen."
+                f"Memory offset must be between "
+                f"{minimum} and {maximum} MHz."
             )
 
         self.check(
