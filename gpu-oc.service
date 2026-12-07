@@ -1,0 +1,22 @@
+[Unit]
+Description=NVIDIA GPU Overclocking Service
+After=systemd-modules-load.service
+ConditionPathExists=/etc/gpu-oc.conf
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+
+ExecStartPre=/usr/bin/python3 -E -s /usr/local/lib/gpu-oc/wait_for_gpu.py
+ExecStart=/usr/local/bin/gpu-oc config apply
+
+RemainAfterExit=yes
+TimeoutStartSec=90
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
