@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 jo3
+"""Command-line interface for gpu-oc."""
+
 import argparse
 import logging
 import sys
@@ -23,6 +25,9 @@ def main():
     core.add_argument('value', type=validate_offset, help='GPU core clock offset in MHz')
     memory = commands.add_parser('memory', help='Set memory clock offset')
     memory.add_argument('value', type=validate_offset, help='Memory clock offset in MHz')
+    apply = commands.add_parser('apply', help='Apply and verify both offsets')
+    apply.add_argument('--core', required=True, type=validate_offset)
+    apply.add_argument('--memory', required=True, type=validate_offset)
     commands.add_parser('reset', help='Reset both clock offsets')
     args = parser.parse_args()
     if args.command == 'list' and args.gpu is not None:
@@ -52,8 +57,13 @@ def main():
             logger.info('Graphics card: %s (%s)', name, uuid)
             if args.command == 'status':
                 core, memory = nvml.get_core_offset(), nvml.get_memory_offset()
-                print(f'GPU core offset: {core:+d} MHz')
-                print(f'Memory offset:   {memory:+d} MHz')
+                clocks = nvml.get_current_clocks()
+                for label, offset, clock in zip(('GPU core', 'GPU memory'), (core, memory), clocks):
+                    print(f'{label}:')
+                    print(f'  Current clock: {clock} MHz')
+                    print(f'  Configured offset: {offset:+d} MHz')
+                    print(f'  Clock minus offset (arithmetic estimate): {clock - offset} MHz')
+                logger.info('Current clocks: %s MHz', clocks)
                 logger.info('Read offsets: core=%+d memory=%+d MHz', core, memory)
             elif args.command == 'limits':
                 core_min, core_max = nvml.get_core_limits()
@@ -69,13 +79,16 @@ def main():
                 offset = nvml.set_memory_offset(args.value)
                 print(f'Memory offset: {offset:+d} MHz')
                 logger.info('Memory readback: %+d MHz', offset)
-            elif args.command == 'reset':
-                core, memory = nvml.reset_offsets()
+            elif args.command in ('apply', 'reset'):
+                core, memory = (nvml.apply_offsets(args.core, args.memory)
+                                if args.command == 'apply' else nvml.reset_offsets())
                 print(f'GPU core offset: {core:+d} MHz')
                 print(f'Memory offset:   {memory:+d} MHz')
-                logger.info('Reset readback: core=%+d memory=%+d MHz', core, memory)
+                logger.info('Transaction readback: core=%+d memory=%+d MHz', core, memory)
     except NVMLError as error:
         message = f'NVML error: {error}' if error.code is None else f'NVML error ({error.code}): {error}'
+        if error.code == 4 and args.command in ('core', 'memory', 'apply', 'reset'):
+            message += '\nInsufficient permissions. Try sudo if not already running as root.'
         logger.error('%s', message)
         print(message, file=sys.stderr)
         return 1

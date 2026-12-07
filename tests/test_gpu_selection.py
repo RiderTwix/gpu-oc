@@ -82,6 +82,7 @@ class TestGPUSelection(unittest.TestCase):
     def test_cli_uuid(self):
         with patch('gpu_oc.NVML') as factory, patch('gpu_oc.configure_logging'), patch('sys.argv', ['gpu-oc', '--gpu', UUID, 'status']), redirect_stdout(io.StringIO()):
             device = factory.return_value.__enter__.return_value
+            device.get_current_clocks.return_value = (2715, 10501)
             device.get_core_offset.return_value = 60
             device.get_memory_offset.return_value = 0
             self.assertEqual(main(), 0)

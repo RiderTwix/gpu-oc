@@ -16,6 +16,8 @@
 #
 # See the GNU General Public License for more details.
 
+"""NVML bindings and verified clock-offset transactions."""
+
 import ctypes as c
 import logging
 import re
@@ -39,6 +41,7 @@ class NVMLError(RuntimeError):
 
 
 class NVML:
+    """Manage an NVML session and a selected NVIDIA GPU."""
 
     def __init__(self, index=0, *, uuid=None, enumerate_only=False):
         self._initialized = False
@@ -117,6 +120,7 @@ class NVML:
         device = c.c_void_p
         int_ptr = c.POINTER(c.c_int)
 
+        self._bind("nvmlDeviceGetClockInfo", [device, c.c_int, c.POINTER(c.c_uint)])
         self._bind("nvmlDeviceGetCount_v2", [c.POINTER(c.c_uint)])
         self._bind("nvmlDeviceGetHandleByUUID", [c.c_char_p, c.POINTER(device)])
         self._bind("nvmlDeviceGetUUID", [device, c.POINTER(c.c_char), c.c_uint])
@@ -372,10 +376,71 @@ class NVML:
 
         return self.get_memory_offset()
 
-    def reset_offsets(self):
+    def get_current_clocks(self):
+        """Return sampled graphics and memory clocks in MHz."""
         self._ensure_gpu()
+        clocks = []
+        for clock_type in (0, 2):  # NVML_CLOCK_GRAPHICS, NVML_CLOCK_MEM
+            value = c.c_uint()
+            self.check(self.lib.nvmlDeviceGetClockInfo(
+                self.gpu, clock_type, c.byref(value)))
+            clocks.append(value.value)
+        return tuple(clocks)
 
-        core = self.set_core_offset(0)
-        memory = self.set_memory_offset(0)
+    def apply_offsets(self, core, memory):
+        """Validate, apply and verify both offsets; attempt rollback on failure.
 
-        return core, memory
+        NVML writes are not atomic. External writers must not modify the GPU
+        concurrently. A failed write may have changed hardware state.
+        """
+        self._ensure_gpu()
+        self._validate_offset(core)
+        self._validate_offset(memory)
+        requested = (core, memory)
+        getters = (self.get_core_offset, self.get_memory_offset)
+        setters = (self.set_core_offset, self.set_memory_offset)
+        for label, value, limits in zip(
+            ("GPU core", "Memory"), requested,
+            (self.get_core_limits(), self.get_memory_limits())
+        ):
+            if not limits[0] <= value <= limits[1]:
+                raise ValueError(f"{label} offset must be between {limits[0]} and {limits[1]} MHz.")
+        previous = tuple(get() for get in getters)
+        logger.info("Offset transaction: previous=%s requested=%s", previous, requested)
+        attempted = []
+        try:
+            for i, value in enumerate(requested):
+                if value != previous[i]:
+                    attempted.append(i)  # Record before writing, even if it fails.
+                    setters[i](value)
+            actual = tuple(get() for get in getters)
+            if actual != requested:
+                raise NVMLError(f"Verification mismatch: expected {requested}, got {actual}.")
+            return actual
+        except (Exception, KeyboardInterrupt) as error:
+            logger.error("Offset transaction failed: %s", error)
+            # Restore in reverse order. Skip writes when readback already matches.
+            for i in reversed(attempted):
+                try:
+                    try:
+                        unchanged = getters[i]() == previous[i]
+                    except Exception:
+                        unchanged = False
+                    if not unchanged:
+                        setters[i](previous[i])
+                except Exception as rollback_error:
+                    logger.error("Rollback write failed: %s", rollback_error)
+            try:
+                restored = tuple(get() for get in getters)
+            except Exception as read_error:
+                restored = None
+                logger.error("Rollback readback failed: %s", read_error)
+            code = getattr(error, "code", None)
+            if restored != previous:
+                raise NVMLError(f"{error}; rollback NOT verified (expected {previous}, got {restored}). Check GPU status immediately.", code) from error
+            logger.info("Previous offsets verified: %s", previous)
+            raise NVMLError(f"{error}; previous offsets verified.", code) from error
+
+    def reset_offsets(self):
+        """Reset both offsets using the same verified transaction."""
+        return self.apply_offsets(0, 0)
