@@ -9,6 +9,7 @@ import sys
 from nvml import NVML, NVMLError
 from validation import validate_offset, validate_gpu
 from log_config import configure_logging
+from gpu_lock import gpu_write_lock
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,11 @@ def main():
     if args.command == 'list' and args.gpu is not None:
         parser.error('--gpu cannot be combined with list')
     configure_logging(level=args.log_level)
-    logger.info('Command: %s; requested offset: %s', args.command, getattr(args, 'value', None))
+    logger.info('Command: %s', args.command)
+    if args.command == 'apply':
+        logger.info('Requested offsets: core=%+d memory=%+d MHz', args.core, args.memory)
+    elif args.command in ('core', 'memory'):
+        logger.info('Requested offset: %+d MHz', args.value)
     try:
         if args.command == 'list':
             with NVML(enumerate_only=True) as nvml:
@@ -62,7 +67,6 @@ def main():
                     print(f'{label}:')
                     print(f'  Current clock: {clock} MHz')
                     print(f'  Configured offset: {offset:+d} MHz')
-                    print(f'  Clock minus offset (arithmetic estimate): {clock - offset} MHz')
                 logger.info('Current clocks: %s MHz', clocks)
                 logger.info('Read offsets: core=%+d memory=%+d MHz', core, memory)
             elif args.command == 'limits':
@@ -71,20 +75,23 @@ def main():
                 print(f'GPU core: {core_min:+d} to {core_max:+d} MHz')
                 print(f'Memory:   {mem_min:+d} to {mem_max:+d} MHz')
                 logger.info('Limits: core=%d..%d memory=%d..%d MHz', core_min, core_max, mem_min, mem_max)
-            elif args.command == 'core':
-                offset = nvml.set_core_offset(args.value)
-                print(f'GPU core offset: {offset:+d} MHz')
-                logger.info('Core readback: %+d MHz', offset)
-            elif args.command == 'memory':
-                offset = nvml.set_memory_offset(args.value)
-                print(f'Memory offset: {offset:+d} MHz')
-                logger.info('Memory readback: %+d MHz', offset)
-            elif args.command in ('apply', 'reset'):
-                core, memory = (nvml.apply_offsets(args.core, args.memory)
-                                if args.command == 'apply' else nvml.reset_offsets())
-                print(f'GPU core offset: {core:+d} MHz')
-                print(f'Memory offset:   {memory:+d} MHz')
-                logger.info('Transaction readback: core=%+d memory=%+d MHz', core, memory)
+            else:
+                # Hold the same lock through validation, writes, verification and rollback.
+                with gpu_write_lock(uuid):
+                    if args.command == 'core':
+                        offset = nvml.set_core_offset(args.value)
+                        print(f'GPU core offset: {offset:+d} MHz')
+                        logger.info('Core readback: %+d MHz', offset)
+                    elif args.command == 'memory':
+                        offset = nvml.set_memory_offset(args.value)
+                        print(f'Memory offset: {offset:+d} MHz')
+                        logger.info('Memory readback: %+d MHz', offset)
+                    elif args.command in ('apply', 'reset'):
+                        core, memory = (nvml.apply_offsets(args.core, args.memory)
+                                        if args.command == 'apply' else nvml.reset_offsets())
+                        print(f'GPU core offset: {core:+d} MHz')
+                        print(f'Memory offset:   {memory:+d} MHz')
+                        logger.info('Transaction readback: core=%+d memory=%+d MHz', core, memory)
     except NVMLError as error:
         message = f'NVML error: {error}' if error.code is None else f'NVML error ({error.code}): {error}'
         if error.code == 4 and args.command in ('core', 'memory', 'apply', 'reset'):
