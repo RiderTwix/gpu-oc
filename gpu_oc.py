@@ -10,6 +10,7 @@ from nvml import NVML, NVMLError
 from validation import validate_offset, validate_gpu
 from log_config import configure_logging
 from gpu_lock import gpu_write_lock
+from gpu_config import run_config
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +31,11 @@ def main():
     apply.add_argument('--core', required=True, type=validate_offset)
     apply.add_argument('--memory', required=True, type=validate_offset)
     commands.add_parser('reset', help='Reset both clock offsets')
+    config = commands.add_parser('config', help='Manage system configuration')
+    config.add_argument('action', choices=('generate', 'show', 'validate', 'apply'))
     args = parser.parse_args()
-    if args.command == 'list' and args.gpu is not None:
-        parser.error('--gpu cannot be combined with list')
+    if args.command in ('list', 'config') and args.gpu is not None:
+        parser.error('--gpu cannot be combined with list or config')
     configure_logging(level=args.log_level)
     logger.info('Command: %s', args.command)
     if args.command == 'apply':
@@ -40,6 +43,10 @@ def main():
     elif args.command in ('core', 'memory'):
         logger.info('Requested offset: %+d MHz', args.value)
     try:
+        if args.command == 'config':
+            run_config(args.action)
+            logger.info('Command completed successfully.')
+            return 0
         if args.command == 'list':
             with NVML(enumerate_only=True) as nvml:
                 devices = nvml.list_devices()

@@ -17,3 +17,6 @@ venv/
 
 # Environment variables
 .env
+
+# Local hardware configuration
+/gpu-oc.conf
