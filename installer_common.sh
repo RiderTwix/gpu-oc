@@ -229,12 +229,214 @@ create_transaction_directory() {
     printf '%s\n' "$transaction_dir"
 }
 
+# Validate and parse the systemd manager's unit search paths.
+_parse_service_unit_paths() {
+    local LC_ALL=C
+    local unit_paths="$1"
+    local path
+    local -a search_paths=()
+    local -A seen_paths=()
+    local canonical_path_found=false
+
+    # Reject empty input and control characters.
+    if [[ -z "$unit_paths" ||
+          "$unit_paths" =~ [[:cntrl:]] ]]; then
+        security_error "Invalid systemd manager unit path list."
+        return 1
+    fi
+
+    IFS=' ' read -r -a search_paths <<< "$unit_paths"
+
+    for path in "${search_paths[@]}"; do
+
+        # Require absolute, unescaped paths.
+        if [[ "$path" != /* || "$path" == *\\* ]]; then
+            security_error "Unsupported systemd unit path: $path"
+            return 1
+        fi
+
+        # Reject the filesystem root and non-normalized paths.
+        if [[ "$path" == / ||
+              "$path" == */ ||
+              "$path" == *//* ||
+              "$path/" == */./* ||
+              "$path/" == */../* ]]; then
+            security_error "Non-normalized systemd unit path: $path"
+            return 1
+        fi
+
+        # Reject duplicate search paths.
+        if [[ "${seen_paths[$path]:-}" == 1 ]]; then
+            security_error "Duplicate systemd unit path: $path"
+            return 1
+        fi
+
+        seen_paths["$path"]=1
+
+        if [[ "$path" == /etc/systemd/system ]]; then
+            canonical_path_found=true
+        fi
+    done
+
+    if [[ "$canonical_path_found" != true ]]; then
+        security_error "Canonical systemd unit path is missing."
+        return 1
+    fi
+
+    printf '%s\n' "${search_paths[@]}"
+}
+
+# Inspect the supported enablement layout without changing systemd.
+check_service_enablement_links() {
+    local unit_paths parsed_paths
+    local -a search_paths=()
+
+    if ! unit_paths="$(systemctl --system --no-pager \
+        show --property=UnitPath --value)"; then
+        security_error "Unable to determine systemd manager unit paths."
+        return 1
+    fi
+
+    parsed_paths="$(_parse_service_unit_paths "$unit_paths")" ||
+        return 1
+
+    mapfile -t search_paths <<< "$parsed_paths"
+
+    _check_service_enablement_links \
+        /etc/systemd/system/gpu-oc.service \
+        "${search_paths[@]}"
+}
+
+_check_service_enablement_links() {
+    local unit_path="$1" root link target listing
+    local expected="${unit_path%/*}/multi-user.target.wants/gpu-oc.service"
+    local state=disabled
+    local scan_failed
+    local normalized_target resolved_target
+    shift
+
+    for root in "$@"; do
+        [[ -e "$root" || -L "$root" ]] || continue
+        check_secure_directory "$root" || return 1
+        # Reject competing unit files and unsupported filesystem objects.
+        local candidate
+        candidate="$root/gpu-oc.service"
+
+        if [[ -e "$candidate" || -L "$candidate" ]]; then
+            if [[ "$candidate" != "$unit_path" ]]; then
+                security_error "Competing systemd unit: $candidate"
+                return 1
+            fi
+
+            if [[ ! -f "$candidate" || -L "$candidate" ]]; then
+                security_error "Unsupported systemd unit type: $candidate"
+                return 1
+            fi
+
+            check_secure_file "$candidate" || return 1
+        fi
+
+        # NUL-delimited paths preserve whitespace and newlines.
+        # Use an explicit temporary file location independent of TMPDIR.
+        listing="$(mktemp -- /tmp/gpu-oc-service-links.XXXXXXXXXX)" ||
+            {
+                security_error "Unable to create temporary link listing."
+                return 1
+            }
+        if ! find -P "$root" -type l -print0 > "$listing"; then
+            rm -f -- "$listing"
+            security_error "Unable to inspect systemd links: $root"
+            return 1
+        fi
+
+        scan_failed=false
+
+        while IFS= read -r -d '' link; do
+            if ! target="$(readlink -- "$link" && printf '.')"; then
+                scan_failed=true
+                break
+            fi
+            target="${target%.}"
+            target="${target%$'\n'}"
+            # Resolve relative targets against the link's parent directory.
+            if [[ "$target" == /* ]]; then
+                normalized_target="$target"
+            else
+                normalized_target="${link%/*}/$target"
+            fi
+
+            # Normalize without following symbolic links.
+            if ! normalized_target="$(realpath -ms -- "$normalized_target")"; then
+                scan_failed=true
+                break
+            fi
+
+            # Resolve intermediate symbolic links.
+            if ! resolved_target="$(realpath -m -- "$link")"; then
+                scan_failed=true
+                break
+            fi
+
+            if [[ "${link##*/}" != gpu-oc.service &&
+                  "${normalized_target##*/}" != gpu-oc.service &&
+                  "${resolved_target##*/}" != gpu-oc.service ]]; then
+                continue
+            fi
+            if [[ "$link" != "$expected" || "$target" != "$unit_path" ]] ||
+               ! check_secure_directory "${link%/*}" ||
+               [[ "$(stat -c '%u' -- "$link")" != 0 ]]; then
+                security_error "Unsupported systemd link: $link"
+                scan_failed=true
+                break
+            fi
+            state=enabled
+        done < "$listing"
+        rm -f -- "$listing" || return 1
+        [[ "$scan_failed" == false ]] || return 1
+    done
+    printf '%s\n' "$state"
+}
+
+# Verify consistency between systemd and filesystem enablement.
+_check_service_enablement_consistency() {
+    local load_state="$1"
+    local unit_file_state="$2"
+    local filesystem_state="$3"
+
+    if [[ "$load_state" == *:* ||
+          "$unit_file_state" == *:* ||
+          "$filesystem_state" == *:* ]]; then
+        security_error "Invalid systemd state value."
+        return 1
+    fi
+
+    case "$load_state:$unit_file_state:$filesystem_state" in
+        loaded:enabled:enabled|\
+        loaded:disabled:disabled|\
+        not-found::disabled)
+            return 0
+            ;;
+
+        *)
+            security_error \
+                "Inconsistent or unsupported systemd enablement state."
+            return 1
+            ;;
+    esac
+}
+
 # Capture and validate the current systemd service state.
 # The ship's computer must report a consistent status.
+# Capture the production systemd service state.
 capture_service_state() {
+    _capture_service_state /etc/systemd/system/gpu-oc.service
+}
+
+# Internal backend with an explicit unit file path.
+_capture_service_state() {
     local service="gpu-oc.service"
-    local service_path="/etc/systemd/system/gpu-oc.service"
-    local output key value property
+    local service_path="$1"
+    local output key value property filesystem_state
 
     local -A properties=()
 
@@ -343,6 +545,16 @@ capture_service_state() {
             return 1
             ;;
     esac
+
+    # Inspect the actual systemd enablement layout.
+    filesystem_state="$(check_service_enablement_links)" ||
+        return 1
+
+    # Require agreement between systemd and the filesystem.
+    _check_service_enablement_consistency \
+        "${properties[LoadState]}" \
+        "${properties[UnitFileState]}" \
+        "$filesystem_state" || return 1
 
     printf 'service_load_state=%s\n' \
         "${properties[LoadState]}"

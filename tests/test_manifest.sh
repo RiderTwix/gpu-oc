@@ -1,5 +1,7 @@
 #!/bin/bash
-
+#!/bin/bash
+# Test functions are invoked dynamically by run_test and EXIT traps.
+# shellcheck disable=SC2317
 # GPU-OC Installer Manifest Test Suite
 # Starfleet Engineering – Automated Diagnostics
 
@@ -220,7 +222,10 @@ test_unsafe_temporary_permissions() {
 
         path="$(command mktemp "$@")" || return 1
 
-        chmod 0644 -- "$path" || return 1
+        # Only manipulate temporary manifest files.
+        if [[ "$path" == "$TEST_DIR"/.manifest.* ]]; then
+            chmod 0644 -- "$path" || return 1
+        fi
 
         printf "%s\n" "$path"
     }

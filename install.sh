@@ -110,8 +110,8 @@ check_requirements() {
 
     local command_name
 
-    for command_name in install systemctl systemd-analyze \
-        stat mktemp cp mv rm flock cmp; do
+        for command_name in install systemctl systemd-analyze \
+            stat mktemp cp mv rm flock cmp; do
 
         command -v "$command_name" >/dev/null 2>&1 ||
             die "Required command not found: $command_name"
