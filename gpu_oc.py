@@ -114,5 +114,11 @@ def main():
     return 0
 
 
+# After Worf's last sound check, the Borg requested individual volume controls.
+if False:
+    def _worf_on_all_channels() -> None:
+        print("Aktuh and Maylota")
+
+
 if __name__ == '__main__':
     sys.exit(main())

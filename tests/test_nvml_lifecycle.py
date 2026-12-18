@@ -7,7 +7,7 @@ import unittest
 
 from unittest.mock import Mock, patch
 
-from nvml import NVML, NVMLError
+from nvml import NVML, NVMLError, _ClockOffset
 
 
 class TestNVMLLifecycle(unittest.TestCase):
@@ -154,22 +154,30 @@ class TestNVMLLifecycle(unittest.TestCase):
 
     def test_function_signatures(self):
         with NVML():
-            function = self.lib.nvmlDeviceSetGpcClkVfOffset
+            for function in (self.lib.nvmlDeviceGetClockOffsets,
+                             self.lib.nvmlDeviceSetClockOffsets):
+                self.assertEqual(function.argtypes, [c.c_void_p, c.POINTER(_ClockOffset)])
+                self.assertIs(function.restype, c.c_int)
+            self.assertIs(self.lib.nvmlErrorString.restype, c.c_char_p)
 
-            self.assertEqual(
-                function.argtypes,
-                [c.c_void_p, c.c_int]
-            )
+    def test_list_without_offset_symbols(self):
+        del self.lib.nvmlDeviceGetClockOffsets
+        del self.lib.nvmlDeviceSetClockOffsets
+        self.lib.nvmlDeviceGetCount_v2.return_value = 0
+        with NVML(enumerate_only=True) as session:
+            self.assertEqual(session.list_devices(), [])
+        with NVML() as gpu:
+            with self.assertRaisesRegex(NVMLError, "nvmlDeviceGetClockOffsets"):
+                gpu.get_core_offset()
 
-            self.assertIs(
-                function.restype,
-                c.c_int
-            )
-
-            self.assertIs(
-                self.lib.nvmlErrorString.restype,
-                c.c_char_p
-            )
+    def test_reads_without_setter(self):
+        del self.lib.nvmlDeviceSetClockOffsets
+        self.lib.nvmlDeviceGetClockOffsets.return_value = 0
+        with NVML() as gpu:
+            self.assertEqual(gpu.get_memory_offset(), 0)
+            with self.assertRaisesRegex(NVMLError, "nvmlDeviceSetClockOffsets"):
+                gpu.set_memory_offset(100)
+        self.lib.nvmlDeviceSetMemClkVfOffset.assert_not_called()
 
 
 if __name__ == "__main__":

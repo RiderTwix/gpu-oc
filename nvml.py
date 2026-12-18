@@ -33,6 +33,27 @@ C_UINT_BITS = c.sizeof(c.c_uint) * 8
 C_UINT_MAX = 2 ** C_UINT_BITS - 1
 
 
+NVML_CLOCK_GRAPHICS = 0
+NVML_CLOCK_MEM = 2
+NVML_PSTATE_0 = 0
+
+
+class _ClockOffset(c.Structure):
+    """NVML nvmlClockOffset_v1_t, with signed MHz values."""
+
+    _fields_ = [
+        ("version", c.c_uint),
+        ("type", c.c_uint),
+        ("pstate", c.c_uint),
+        ("clockOffsetMHz", c.c_int),
+        ("minClockOffsetMHz", c.c_int),
+        ("maxClockOffsetMHz", c.c_int),
+    ]
+
+
+_CLOCK_OFFSET_V1 = (1 << 24) | c.sizeof(_ClockOffset)
+
+
 class NVMLError(RuntimeError):
 
     def __init__(self, message, code=None):
@@ -105,20 +126,22 @@ class NVML:
                 "NVML session is not initialized or already closed."
             )
 
-    def _bind(self, name, argtypes, restype=c.c_int):
+    def _bind(self, name, argtypes, restype=c.c_int, *, optional=False):
         try:
             function = getattr(self.lib, name)
         except AttributeError as error:
+            if optional:
+                return None
             raise NVMLError(
                 f"Required NVML function is unavailable: {name}"
             ) from error
 
         function.argtypes = argtypes
         function.restype = restype
+        return function
 
     def _configure_functions(self):
         device = c.c_void_p
-        int_ptr = c.POINTER(c.c_int)
 
         self._bind("nvmlDeviceGetClockInfo", [device, c.c_int, c.POINTER(c.c_uint)])
         self._bind("nvmlDeviceGetCount_v2", [c.POINTER(c.c_uint)])
@@ -144,35 +167,10 @@ class NVML:
             [device, c.POINTER(c.c_char), c.c_uint]
         )
 
-        self._bind(
-            "nvmlDeviceGetGpcClkVfOffset",
-            [device, int_ptr]
-        )
-
-        self._bind(
-            "nvmlDeviceGetMemClkVfOffset",
-            [device, int_ptr]
-        )
-
-        self._bind(
-            "nvmlDeviceGetGpcClkMinMaxVfOffset",
-            [device, int_ptr, int_ptr]
-        )
-
-        self._bind(
-            "nvmlDeviceGetMemClkMinMaxVfOffset",
-            [device, int_ptr, int_ptr]
-        )
-
-        self._bind(
-            "nvmlDeviceSetGpcClkVfOffset",
-            [device, c.c_int]
-        )
-
-        self._bind(
-            "nvmlDeviceSetMemClkVfOffset",
-            [device, c.c_int]
-        )
+        # Listing GPUs needs neither offset function. Reads need no setter.
+        signature = [device, c.POINTER(_ClockOffset)]
+        self._read_offsets = self._bind("nvmlDeviceGetClockOffsets", signature, optional=True)
+        self._write_offsets = self._bind("nvmlDeviceSetClockOffsets", signature, optional=True)
 
     @staticmethod
     def _validate_index(index):
@@ -274,113 +272,39 @@ class NVML:
 
         return name.value.decode(errors="replace")
 
-    def get_core_offset(self):
+    def _offset_info(self, clock):
+        """Read a fresh P0 snapshot. Other P-states may depend on the driver."""
         self._ensure_gpu()
+        if self._read_offsets is None:
+            raise NVMLError("This driver lacks nvmlDeviceGetClockOffsets.")
+        info = _ClockOffset(_CLOCK_OFFSET_V1, clock, NVML_PSTATE_0)
+        self.check(self._read_offsets(self.gpu, c.byref(info)))
+        return info
 
-        offset = c.c_int()
-
-        self.check(
-            self.lib.nvmlDeviceGetGpcClkVfOffset(
-                self.gpu,
-                c.byref(offset)
-            )
-        )
-
-        return offset.value
+    def get_core_offset(self):
+        return self._offset_info(NVML_CLOCK_GRAPHICS).clockOffsetMHz
 
     def get_memory_offset(self):
-        self._ensure_gpu()
-
-        offset = c.c_int()
-
-        self.check(
-            self.lib.nvmlDeviceGetMemClkVfOffset(
-                self.gpu,
-                c.byref(offset)
-            )
-        )
-
-        return offset.value
+        return self._offset_info(NVML_CLOCK_MEM).clockOffsetMHz
 
     def get_core_limits(self):
-        self._ensure_gpu()
-
-        minimum = c.c_int()
-        maximum = c.c_int()
-
-        self.check(
-            self.lib.nvmlDeviceGetGpcClkMinMaxVfOffset(
-                self.gpu,
-                c.byref(minimum),
-                c.byref(maximum)
-            )
-        )
-
-        return minimum.value, maximum.value
+        info = self._offset_info(NVML_CLOCK_GRAPHICS)
+        return info.minClockOffsetMHz, info.maxClockOffsetMHz
 
     def get_memory_limits(self):
-        self._ensure_gpu()
+        info = self._offset_info(NVML_CLOCK_MEM)
+        return info.minClockOffsetMHz, info.maxClockOffsetMHz
 
-        minimum = c.c_int()
-        maximum = c.c_int()
-
-        self.check(
-            self.lib.nvmlDeviceGetMemClkMinMaxVfOffset(
-                self.gpu,
-                c.byref(minimum),
-                c.byref(maximum)
-            )
-        )
-
-        return minimum.value, maximum.value
-
-    def set_core_offset(self, value):
-        self._ensure_gpu()
-        self._validate_offset(value)
-
-        minimum, maximum = self.get_core_limits()
-
-        if not minimum <= value <= maximum:
-            raise ValueError(
-                f"GPU core offset must be between "
-                f"{minimum} and {maximum} MHz."
-            )
-
-        self.check(
-            self.lib.nvmlDeviceSetGpcClkVfOffset(
-                self.gpu,
-                c.c_int(value)
-            )
-        )
-
-        return self.get_core_offset()
-
-    def set_memory_offset(self, value):
-        self._ensure_gpu()
-        self._validate_offset(value)
-
-        minimum, maximum = self.get_memory_limits()
-
-        if not minimum <= value <= maximum:
-            raise ValueError(
-                f"Memory offset must be between "
-                f"{minimum} and {maximum} MHz."
-            )
-
-        self.check(
-            self.lib.nvmlDeviceSetMemClkVfOffset(
-                self.gpu,
-                c.c_int(value)
-            )
-        )
-
-        return self.get_memory_offset()
+    def _write_offset(self, clock, value):
+        """Write a prevalidated target or the saved value during rollback."""
+        request = _ClockOffset(_CLOCK_OFFSET_V1, clock, NVML_PSTATE_0, value)
+        self.check(self._write_offsets(self.gpu, c.byref(request)))
 
     def get_current_clocks(self):
         """Return sampled graphics and memory clocks in MHz."""
         self._ensure_gpu()
         clocks = []
-        for clock_type in (0, 2):  # NVML_CLOCK_GRAPHICS, NVML_CLOCK_MEM
+        for clock_type in (NVML_CLOCK_GRAPHICS, NVML_CLOCK_MEM):
             value = c.c_uint()
             self.check(self.lib.nvmlDeviceGetClockInfo(
                 self.gpu, clock_type, c.byref(value)))
@@ -388,43 +312,60 @@ class NVML:
         return tuple(clocks)
 
     def apply_core_offset(self, value):
-        return self._apply_verified(("GPU core", value, self.get_core_limits,
-                                     self.get_core_offset, self.set_core_offset))[0]
+        return self._apply_verified((NVML_CLOCK_GRAPHICS, value))[0]
 
     def apply_memory_offset(self, value):
-        return self._apply_verified(("Memory", value, self.get_memory_limits,
-                                     self.get_memory_offset, self.set_memory_offset))[0]
+        return self._apply_verified((NVML_CLOCK_MEM, value))[0]
+
+    # Keep both public names on the same verified path.
+    set_core_offset = apply_core_offset
+    set_memory_offset = apply_memory_offset
 
     def apply_offsets(self, core, memory):
         """Validate both offsets before starting the transaction."""
-        return self._apply_verified(
-            ("GPU core", core, self.get_core_limits, self.get_core_offset, self.set_core_offset),
-            ("Memory", memory, self.get_memory_limits, self.get_memory_offset, self.set_memory_offset),
-        )
+        return self._apply_verified((NVML_CLOCK_GRAPHICS, core), (NVML_CLOCK_MEM, memory))
 
     def _apply_verified(self, *changes):
-        """Verify requested offsets and attempt rollback on failure.
+        """Verify P0 offsets and attempt rollback on failure.
 
         NVML writes are not atomic. External writers must not modify the GPU
         concurrently. A failed write may have changed hardware state.
         """
         self._ensure_gpu()
-        labels, requested, limit_queries, getters, setters = zip(*changes)
+        clocks, requested = zip(*changes)
         for value in requested:
             self._validate_offset(value)
-        for label, value, query in zip(labels, requested, limit_queries):
-            limits = query()
-            if not limits[0] <= value <= limits[1]:
-                raise ValueError(f"{label} offset must be between {limits[0]} and {limits[1]} MHz.")
-        previous = tuple(get() for get in getters)
+        if self._write_offsets is None:
+            raise NVMLError("This driver lacks nvmlDeviceSetClockOffsets.")
+
+        # Validate both directions before writing. Restoration must still be
+        # possible if a later read of the limits fails.
+        snapshots = tuple(self._offset_info(clock) for clock in clocks)
+        for (clock, value), info in zip(changes, snapshots):
+            label = "GPU core" if clock == NVML_CLOCK_GRAPHICS else "Memory"
+            low, high = info.minClockOffsetMHz, info.maxClockOffsetMHz
+            if not low <= info.clockOffsetMHz <= high:
+                raise NVMLError(f"{label} offset outside reported limits; cannot ensure rollback.")
+            if not low <= value <= high:
+                raise ValueError(f"{label} offset must be between {low} and {high} MHz.")
+        previous = tuple(info.clockOffsetMHz for info in snapshots)
+
+        def readback():
+            return tuple(self._offset_info(clock).clockOffsetMHz for clock in clocks)
+
         logger.info("Offset transaction: previous=%s requested=%s", previous, requested)
         attempted = []
         try:
             for i, value in enumerate(requested):
                 if value != previous[i]:
                     attempted.append(i)  # Record before writing, even if it fails.
-                    setters[i](value)
-            actual = tuple(get() for get in getters)
+                    self._write_offset(clocks[i], value)
+                    # Stop before touching a second domain if this write failed silently.
+                    if i + 1 < len(requested):
+                        observed = self._offset_info(clocks[i]).clockOffsetMHz
+                        if observed != value:
+                            raise NVMLError(f"Verification mismatch: expected {value}, got {observed}.")
+            actual = readback()
             if actual != requested:
                 raise NVMLError(f"Verification mismatch: expected {requested}, got {actual}.")
             return actual
@@ -434,15 +375,15 @@ class NVML:
             for i in reversed(attempted):
                 try:
                     try:
-                        unchanged = getters[i]() == previous[i]
+                        unchanged = self._offset_info(clocks[i]).clockOffsetMHz == previous[i]
                     except Exception:
                         unchanged = False
                     if not unchanged:
-                        setters[i](previous[i])
+                        self._write_offset(clocks[i], previous[i])
                 except Exception as rollback_error:
                     logger.error("Rollback write failed: %s", rollback_error)
             try:
-                restored = tuple(get() for get in getters)
+                restored = readback()
             except Exception as read_error:
                 restored = None
                 logger.error("Rollback readback failed: %s", read_error)

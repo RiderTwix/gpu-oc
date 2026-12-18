@@ -3,14 +3,12 @@
 # Copyright (C) 2026 jo3
 
 import io
-from contextlib import redirect_stdout
-from nvml import NVML
 import unittest
-
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from gpu_oc import main
+from nvml import NVML
 
 
 class TestCLI(unittest.TestCase):
@@ -21,17 +19,27 @@ class TestCLI(unittest.TestCase):
         gpu.gpu = object()
         gpu.get_name = lambda: "Test GPU"
         gpu.get_uuid = lambda: "GPU-00000000-0000-0000-0000-000000000001"
-        state = [10]
+        state = 10
         writes = []
+        expected_clock = 0 if command == "core" else 2
 
-        def write(value):
+        def read(handle, ptr):
+            self.assertEqual(ptr._obj.type, expected_clock)
+            ptr._obj.clockOffsetMHz = state
+            ptr._obj.minClockOffsetMHz = -100
+            ptr._obj.maxClockOffsetMHz = 100
+            return 0
+
+        def write(handle, ptr):
+            nonlocal state
+            self.assertEqual(ptr._obj.type, expected_clock)
+            value = ptr._obj.clockOffsetMHz
             writes.append(value)
-            state[0] = 45 if mismatch and value == 60 else value
-            return state[0]
+            state = 45 if mismatch and value == 60 else value
+            return 0
 
-        setattr(gpu, f"get_{command}_limits", lambda: (-100, 100))
-        setattr(gpu, f"get_{command}_offset", lambda: state[0])
-        setattr(gpu, f"set_{command}_offset", write)
+        gpu._read_offsets = read
+        gpu._write_offsets = write
         errors = io.StringIO()
         with (patch("gpu_oc.NVML") as session, patch("gpu_oc.gpu_write_lock"),
               patch("gpu_oc.configure_logging"), patch("sys.argv", ["gpu-oc", command, "60"]),
@@ -40,7 +48,7 @@ class TestCLI(unittest.TestCase):
             result = main()
         self.assertEqual(result, 1 if mismatch else 0)
         self.assertEqual(writes, [60, 10] if mismatch else [60])
-        self.assertEqual(state[0], 10 if mismatch else 60)
+        self.assertEqual(state, 10 if mismatch else 60)
         if mismatch:
             self.assertIn("Verification mismatch", errors.getvalue())
             self.assertIn("previous offsets verified", errors.getvalue())

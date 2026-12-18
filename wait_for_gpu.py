@@ -10,6 +10,7 @@ from nvml import NVML, NVMLError
 
 
 def main() -> int:
+    # Scotty quoted two minutes. We divided by four.
     timeout = 30.0
     interval = 1.0
     deadline = time.monotonic() + timeout

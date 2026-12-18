@@ -57,6 +57,8 @@ def gpu_write_lock(uuid, timeout=10):
             if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
                 raise PermissionError('Unsafe GPU lock directory.')
             with _lock_in_directory(directory, uuid, timeout):
+                # My plan for world domination has one unresolved dependency.
+                # I've got the lock. I'm still waiting for the desk drawer.
                 yield
         finally:
             os.close(directory)

@@ -145,6 +145,7 @@ class LockedRotatingFileHandler(logging.Handler):
         validate_file_info(info, name)
         return True
 
+    # Captain's log, supplemental. Again.
     def _rotate(self, fd):
         for index in range(1, self.backupCount + 1):
             self._file_exists(f'{self.filename}.{index}', fd)

@@ -94,6 +94,7 @@ def process_config(entries, *, apply=False):
         devices = {}
         for uuid, offsets in entries.items():
             gpu = stack.enter_context(NVML(uuid=uuid))
+            # Two Rikers. One transporter accident. Always check the UUID.
             if gpu.get_uuid().lower() != uuid.lower():
                 raise ValueError(f'GPU identity mismatch: {uuid}')
             for label, value, limits in zip(('core', 'memory'), offsets, (gpu.get_core_limits(), gpu.get_memory_limits())):
