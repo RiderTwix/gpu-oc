@@ -86,11 +86,11 @@ def main():
                 # Hold the same lock through validation, writes, verification and rollback.
                 with gpu_write_lock(uuid):
                     if args.command == 'core':
-                        offset = nvml.set_core_offset(args.value)
+                        offset = nvml.apply_core_offset(args.value)
                         print(f'GPU core offset: {offset:+d} MHz')
                         logger.info('Core readback: %+d MHz', offset)
                     elif args.command == 'memory':
-                        offset = nvml.set_memory_offset(args.value)
+                        offset = nvml.apply_memory_offset(args.value)
                         print(f'Memory offset: {offset:+d} MHz')
                         logger.info('Memory readback: %+d MHz', offset)
                     elif args.command in ('apply', 'reset'):

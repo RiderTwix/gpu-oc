@@ -387,22 +387,33 @@ class NVML:
             clocks.append(value.value)
         return tuple(clocks)
 
+    def apply_core_offset(self, value):
+        return self._apply_verified(("GPU core", value, self.get_core_limits,
+                                     self.get_core_offset, self.set_core_offset))[0]
+
+    def apply_memory_offset(self, value):
+        return self._apply_verified(("Memory", value, self.get_memory_limits,
+                                     self.get_memory_offset, self.set_memory_offset))[0]
+
     def apply_offsets(self, core, memory):
-        """Validate, apply and verify both offsets; attempt rollback on failure.
+        """Validate both offsets before starting the transaction."""
+        return self._apply_verified(
+            ("GPU core", core, self.get_core_limits, self.get_core_offset, self.set_core_offset),
+            ("Memory", memory, self.get_memory_limits, self.get_memory_offset, self.set_memory_offset),
+        )
+
+    def _apply_verified(self, *changes):
+        """Verify requested offsets and attempt rollback on failure.
 
         NVML writes are not atomic. External writers must not modify the GPU
         concurrently. A failed write may have changed hardware state.
         """
         self._ensure_gpu()
-        self._validate_offset(core)
-        self._validate_offset(memory)
-        requested = (core, memory)
-        getters = (self.get_core_offset, self.get_memory_offset)
-        setters = (self.set_core_offset, self.set_memory_offset)
-        for label, value, limits in zip(
-            ("GPU core", "Memory"), requested,
-            (self.get_core_limits(), self.get_memory_limits())
-        ):
+        labels, requested, limit_queries, getters, setters = zip(*changes)
+        for value in requested:
+            self._validate_offset(value)
+        for label, value, query in zip(labels, requested, limit_queries):
+            limits = query()
             if not limits[0] <= value <= limits[1]:
                 raise ValueError(f"{label} offset must be between {limits[0]} and {limits[1]} MHz.")
         previous = tuple(get() for get in getters)
