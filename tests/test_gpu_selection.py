@@ -10,7 +10,7 @@ from nvml import NVML, NVMLError
 from validation import validate_gpu
 from gpu_oc import main
 
-UUID = 'GPU-f08d704b-90a2-cd44-2f11-9f0e80dfc6f0'
+UUID = 'GPU-aaaaaaaa-bbbb-4ccc-8ddd-000000000000'
 
 class TestGPUSelection(unittest.TestCase):
     def setUp(self):

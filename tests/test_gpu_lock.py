@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 from gpu_lock import _lock_in_directory, gpu_write_lock
 
-UUID = 'GPU-f08d704b-90a2-cd44-2f11-9f0e80dfc6f0'
-OTHER = 'GPU-f08d704b-90a2-cd44-2f11-9f0e80dfc6f1'
+UUID = 'GPU-aaaaaaaa-bbbb-4ccc-8ddd-000000000000'
+OTHER = 'GPU-aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
 
 
 def contender(path, uuid, result):

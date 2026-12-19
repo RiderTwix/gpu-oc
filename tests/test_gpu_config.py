@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from gpu_config import parse_config, process_config, generate_config
 from nvml import NVMLError
 
-A = 'GPU-f08d704b-90a2-cd44-2f11-9f0e80dfc6f0'
+A = 'GPU-aaaaaaaa-bbbb-4ccc-8ddd-000000000000'
 B = A[:-1] + '1'
 TEXT = f'# Test GPU\n[{A}]\ncore_offset = 200\nmemory_offset = 100\n'
 
