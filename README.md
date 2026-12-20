@@ -3,6 +3,22 @@
 `gpu-oc` liest und setzt unter Linux die Takt-Offsets von NVIDIA-Grafikkarten in MHz.
 Der optionale systemd-Dienst übernimmt die gespeicherten Werte beim Systemstart.
 
+## Hilfe aufrufen
+
+Mit `gpu-oc help core` siehst du, wie du den GPU-Offset in MHz angibst.
+Ersetze `core` durch den gewünschten Befehl oder lass ihn für die Übersicht weg.
+
+```bash
+gpu-oc help core
+gpu-oc help apply
+gpu-oc help config
+gpu-oc help
+```
+
+Auch `gpu-oc core --help` und `gpu-oc core -h` zeigen die Hilfe zu `core`.
+Für die Übersicht funktionieren ebenso `gpu-oc --help` und `gpu-oc -h`.
+Die Hilfe benötigt weder `sudo` noch Zugriff auf die Grafikkarte.
+
 ## Im Alltag
 
 | Befehl | Wirkung |
@@ -17,8 +33,10 @@ Der optionale systemd-Dienst übernimmt die gespeicherten Werte beim Systemstart
 | `sudo gpu-oc config apply` | Gespeicherte Werte sofort anwenden |
 | `sudo gpu-oc reset` | Beide Offsets der ausgewählten GPU auf 0 MHz setzen |
 
-Einzelbefehle verwenden standardmäßig GPU 0. Bei mehreren Karten steht die Auswahl
-vor dem Befehl, etwa `gpu-oc --gpu 1 status`. Alternativ geht die vollständige UUID.
+Bei `status`, `limits`, `core`, `memory`, `apply` und `reset` ist GPU 0 vorausgewählt.
+Mit `gpu-oc --gpu 1 status` fragst du die zweite Karte ab. Anstelle der Zahl kannst du
+die vollständige UUID aus `gpu-oc list` einsetzen. Die Auswahl steht vor dem Befehl.
+Bei `help`, `list` und `config` ist `--gpu` unzulässig.
 
 **Temporär oder dauerhaft?** `core`, `memory`, `apply` und `reset` lassen `/etc/gpu-oc.conf`
 unverändert. Beim nächsten Start des Dienstes gelten wieder die gespeicherten Werte.

@@ -16,10 +16,35 @@ logger = logging.getLogger(__name__)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='NVIDIA GPU Overclocking Tool')
-    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default='INFO')
-    parser.add_argument('--gpu', type=validate_gpu, default=None, help='NVIDIA GPU index or full UUID (default: 0)')
-    commands = parser.add_subparsers(dest='command', required=True)
+    parser = argparse.ArgumentParser(
+        prog='gpu-oc',
+        description='NVIDIA GPU Overclocking Tool',
+        usage=(
+            '%(prog)s help [COMMAND]\n'
+            '       %(prog)s [--log-level LEVEL] list\n'
+            '       %(prog)s [--log-level LEVEL] config ACTION\n'
+            '       %(prog)s [--log-level LEVEL] [--gpu INDEX_OR_UUID] GPU_COMMAND ...\n'
+            '       GPU_COMMAND = {status,limits,core,memory,apply,reset}'
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            'Examples:\n'
+            '  gpu-oc help core\n'
+            '  gpu-oc list\n'
+            '  gpu-oc --gpu 0 status\n'
+            '  gpu-oc config show'
+        ),
+    )
+    parser.add_argument('--log-level', choices=['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'],
+                        default='INFO', help='Logging level (default: INFO)')
+    parser.add_argument('--gpu', type=validate_gpu, metavar='INDEX_OR_UUID',
+                        help='GPU index or full NVIDIA UUID (default: 0). '
+                             'Use before a GPU command only, never with help, list or config.')
+    commands = parser.add_subparsers(dest='command', required=True, prog=parser.prog,
+                                     title='commands', metavar='COMMAND')
+    help_cmd = commands.add_parser('help', help='Show general or command-specific help')
+    help_cmd.add_argument('topic', nargs='?', choices=commands.choices, metavar='COMMAND',
+                          help='Command to explain, e.g. core or config')
     commands.add_parser('list', help='List NVIDIA GPUs')
     commands.add_parser('status', help='Show current clock offsets')
     commands.add_parser('limits', help='Show supported offset ranges')
@@ -28,14 +53,20 @@ def main():
     memory = commands.add_parser('memory', help='Set memory clock offset')
     memory.add_argument('value', type=validate_offset, help='Memory clock offset in MHz')
     apply = commands.add_parser('apply', help='Apply and verify both offsets')
-    apply.add_argument('--core', required=True, type=validate_offset)
-    apply.add_argument('--memory', required=True, type=validate_offset)
+    apply.add_argument('--core', required=True, type=validate_offset, metavar='MHz',
+                       help='GPU core clock offset in MHz')
+    apply.add_argument('--memory', required=True, type=validate_offset, metavar='MHz',
+                       help='Memory clock offset in MHz')
     commands.add_parser('reset', help='Reset both clock offsets')
     config = commands.add_parser('config', help='Manage system configuration')
     config.add_argument('action', choices=('generate', 'show', 'validate', 'apply'))
     args = parser.parse_args()
-    if args.command in ('list', 'config') and args.gpu is not None:
-        parser.error('--gpu cannot be combined with list or config')
+    if args.command in ('help', 'list', 'config') and args.gpu is not None:
+        parser.error(f'--gpu cannot be combined with {args.command}')
+    if args.command == 'help':
+        target = parser if args.topic is None else commands.choices[args.topic]
+        target.print_help()
+        return 0
     configure_logging(level=args.log_level)
     logger.info('Command: %s', args.command)
     if args.command == 'apply':

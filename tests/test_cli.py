@@ -11,6 +11,58 @@ from gpu_oc import main
 from nvml import NVML
 
 
+class TestHelp(unittest.TestCase):
+
+    def invoke(self, *args, expected=0):
+        out, err = io.StringIO(), io.StringIO()
+        with (patch("sys.argv", ["gpu_oc.py", *args]), redirect_stdout(out),
+              redirect_stderr(err), patch("gpu_oc.NVML") as nvml,
+              patch("gpu_oc.configure_logging") as logging,
+              patch("gpu_oc.run_config") as config):
+            try:
+                code = main()
+            except SystemExit as exc:
+                code = exc.code
+        self.assertEqual(code, expected, err.getvalue())
+        nvml.assert_not_called()
+        logging.assert_not_called()
+        config.assert_not_called()
+        if expected:
+            self.assertEqual(out.getvalue(), "")
+            return err.getvalue()
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue()
+
+    def test_general_help(self):
+        overview = self.invoke("help")
+        self.assertEqual(overview, self.invoke("-h"))
+        self.assertEqual(overview, self.invoke("--help"))
+        self.assertIn("gpu-oc help core", overview)
+        self.assertNotIn("gpu_oc.py", overview)
+        for command in ("list", "config"):
+            line = next(line for line in overview.splitlines()
+                        if f"[--log-level LEVEL] {command}" in line)
+            self.assertNotIn("--gpu", line)
+
+    def test_command_help(self):
+        for command in ("help", "list", "status", "limits", "core", "memory",
+                        "apply", "reset", "config"):
+            with self.subTest(command=command):
+                output = self.invoke("help", command)
+                self.assertIn(f"gpu-oc {command} ", output)
+                self.assertEqual(output, self.invoke(command, "-h"))
+                self.assertEqual(output, self.invoke(command, "--help"))
+
+    def test_invalid_help(self):
+        self.assertIn("unknown", self.invoke("help", "unknown", expected=2))
+        self.invoke("help", "core", "60", expected=2)
+        for command in (["list"], ["config", "show"], ["help", "core"]):
+            with self.subTest(command=command):
+                error = self.invoke("--gpu", "0", *command, expected=2)
+                self.assertIn("--gpu", error)
+                self.assertIn(command[0], error)
+
+
 class TestCLI(unittest.TestCase):
 
     def run_single(self, command, mismatch):
